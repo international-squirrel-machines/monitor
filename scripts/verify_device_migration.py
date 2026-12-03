@@ -54,14 +54,18 @@ def normalized_cad(path):
 def fab_files(path):
     with zipfile.ZipFile(path) as archive:
         members = archive.namelist()
-        if len(set(members)) != len(members) or not any(n.endswith(".gbr") for n in members) \
-                or not any(n.endswith(".drl") for n in members):
-            raise ValueError(f"expected unique Gerbers and drill files: {path}")
+        if len(set(members)) != len(members):
+            raise ValueError(f"duplicate manufacturing filenames: {path}")
         result = {}
+        copper = drill = False
         for name in members:
             data = archive.read(name)
             if not data:
                 raise ValueError(f"empty manufacturing file: {name}")
+            # KiCad's original export uses Protel layer suffixes (for example
+            # .gtl and .gbl). Identify copper and Excellon by their contents.
+            copper |= b"%TF.FileFunction,Copper," in data and data.rstrip().endswith(b"M02*")
+            drill |= data.startswith((b"M48\n", b"M48\r\n")) and data.rstrip().endswith(b"M30")
             # Same timestamp exclusions as the monorepo's CAD checker.
             for pattern, replacement in (
                 (rb"(%TF\.CreationDate,)[^%]+\*%", rb"\1NORMALIZED*%"),
@@ -72,6 +76,8 @@ def fab_files(path):
             ):
                 data = re.sub(pattern, replacement, data)
             result[name] = data
+        if not copper or not drill:
+            raise ValueError(f"missing Gerber copper or Excellon drill output: {path}")
         return result
 
 
