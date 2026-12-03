@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Compare device outputs built from the original and standalone layouts."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import tempfile
+import zipfile
+
+
+def run(command, cwd, log):
+    print("+", " ".join(map(str, command)), flush=True)
+    with log.open("a", encoding="utf-8") as report:
+        result = subprocess.run(command, cwd=cwd, env=dict(os.environ, SOURCE_DATE_EPOCH="1731283200"),
+                                stdout=report, stderr=subprocess.STDOUT, check=False)
+    if result.returncode:
+        print(log.read_text(encoding="utf-8", errors="replace")[-12000:], flush=True)
+        result.check_returncode()
+
+
+def verify_uf2(path):
+    data = path.read_bytes()
+    if not data or len(data) % 512:
+        raise ValueError(f"invalid UF2 size: {path}")
+    count = len(data) // 512
+    for index in range(count):
+        offset = index * 512
+        start, magic, _, _, payload, block, total, _ = struct.unpack_from("<8I", data, offset)
+        (end,) = struct.unpack_from("<I", data, offset + 508)
+        if (start, magic, end) != (0x0A324655, 0x9E5D5157, 0x0AB16F30):
+            raise ValueError(f"invalid UF2 magic at block {index}")
+        if block != index or total != count or not 0 < payload <= 476:
+            raise ValueError(f"invalid UF2 block sequence or payload at block {index}")
+
+
+def normalized_cad(path):
+    # Retain reference identity, replacing nondeterministic KiCad object IDs
+    # in first-use order. All non-ID content must match.
+    ids = {}
+    return re.sub(
+        r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b",
+        lambda match: ids.setdefault(match[0], f"object-{len(ids)}"),
+        path.read_text(encoding="utf-8"),
+        flags=re.IGNORECASE,
+    ).encode()
+
+
+def fab_files(path):
+    with zipfile.ZipFile(path) as archive:
+        members = archive.namelist()
+        if len(set(members)) != len(members) or not any(n.endswith(".gbr") for n in members) \
+                or not any(n.endswith(".drl") for n in members):
+            raise ValueError(f"expected unique Gerbers and drill files: {path}")
+        result = {}
+        for name in members:
+            data = archive.read(name)
+            if not data:
+                raise ValueError(f"empty manufacturing file: {name}")
+            # Same timestamp exclusions as the monorepo's CAD checker.
+            for pattern, replacement in (
+                (rb"(%TF\.CreationDate,)[^%]+\*%", rb"\1NORMALIZED*%"),
+                (rb"(G04 Created by KiCad \(PCBNEW [^)]+\) date )[^\r\n]*", rb"\1NORMALIZED*"),
+                (rb'("CreationDate": ")[^"]+', rb'\1NORMALIZED'),
+                (rb"(; DRILL file \{KiCad [^}]+\} date )[^\r\n]*", rb"\1NORMALIZED"),
+                (rb"(; #@! TF\.CreationDate,)[^,\r\n]*", rb"\1NORMALIZED"),
+            ):
+                data = re.sub(pattern, replacement, data)
+            result[name] = data
+        return result
+
+
+def build(source, workdir, evidence, device, shell_outputs):
+    evidence.mkdir()
+    log = evidence / "build.log"
+    target = f"ism_{device}"
+    for relative in (device, "common/kicad", "scripts/ism_hw"):
+        shutil.copytree(source / relative, workdir / relative)
+    generator = f"scripts/build_{device.replace('-', '_')}.py"
+    shutil.copy2(source / generator, workdir / generator)
+    dev = workdir / device
+    schematic = f"kicad/ism-{device}.kicad_sch"
+    pcb = f"kicad/ism-{device}.kicad_pcb"
+    fab = f"fab/ism-{device}-gerbers.zip"
+    inputs = [schematic, pcb, fab, "fab/BOM.csv", f"fab/ism-{device}-cpl.csv", *shell_outputs]
+    # Require fresh output, even where the source tracks prior exports.
+    for relative in (*inputs, "kicad/erc.rpt", "kicad/drc.rpt"):
+        (dev / relative).unlink(missing_ok=True)
+    # A generated board and schematic must pass new direct checks. The original
+    # generator's own report files are preserved alongside these checks.
+    run(["python3", generator], workdir, log)
+    run(["kicad-cli", "sch", "erc", "--severity-error", "--exit-code-violations",
+         "-o", str(evidence / "erc.rpt"), str(dev / schematic)], workdir, log)
+    run(["kicad-cli", "pcb", "drc", "--severity-error", "--exit-code-violations",
+         "-o", str(evidence / "drc.rpt"), str(dev / pcb)], workdir, log)
+    run(["bash", str(dev / "shell/export.sh")], workdir, log)
+    run(["cmake", "-S", str(dev / "firmware"), "-B", str(workdir / "firmware-build"),
+         "-G", "Ninja", "-DPICO_BOARD=pico"], workdir, log)
+    run(["cmake", "--build", str(workdir / "firmware-build"), "--target", target], workdir, log)
+
+    uf2 = workdir / "firmware-build" / f"{target}.uf2"
+    verify_uf2(uf2)
+    shutil.copy2(uf2, evidence / uf2.name)
+    comparable = {uf2.name: uf2.read_bytes()}
+    for relative in inputs:
+        output = dev / relative
+        if not output.is_file() or output.stat().st_size == 0:
+            raise ValueError(f"missing or empty output: {relative}")
+        exported = evidence / relative
+        exported.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(output, exported)
+        if relative == fab:
+            comparable.update({f"{fab}:{name}": data for name, data in fab_files(output).items()})
+        elif relative in (schematic, pcb):
+            comparable[relative] = normalized_cad(output)
+        else:
+            comparable[relative] = output.read_bytes()
+    return comparable
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("device", choices=("camera", "monitor"))
+    parser.add_argument("baseline", type=Path)
+    parser.add_argument("candidate", type=Path)
+    parser.add_argument("evidence", type=Path)
+    args = parser.parse_args()
+    baseline = args.baseline.resolve()
+    candidate = args.candidate.resolve()
+    evidence = args.evidence.resolve()
+    evidence.mkdir(exist_ok=False)
+    with (evidence / "tool-versions.txt").open("w", encoding="utf-8") as version_file:
+        for command in (["kicad-cli", "version"], ["openscad", "--version"], ["cmake", "--version"],
+                        ["arm-none-eabi-gcc", "--version"], ["python3", "--version"]):
+            subprocess.run(command, stdout=version_file, stderr=subprocess.STDOUT, check=True)
+    shell_outputs = sorted(
+        f"shell/{path.name}"
+        for path in (baseline / args.device / "shell").iterdir()
+        if path.suffix in {".stl", ".step"}
+    )
+    if not any(path.endswith(".stl") for path in shell_outputs):
+        raise ValueError("the baseline does not identify any STL shell exports")
+    with tempfile.TemporaryDirectory(prefix="ism-migration-") as scratch:
+        workdir = Path(scratch) / "same-build-path"
+        old = build(baseline, workdir, evidence / "original", args.device, shell_outputs)
+        shutil.rmtree(workdir)
+        new = build(candidate, workdir, evidence / "standalone", args.device, shell_outputs)
+    manifest = {}
+    for label, outputs in (("original", old), ("standalone", new)):
+        manifest[label] = {name: hashlib.sha256(data).hexdigest() for name, data in outputs.items()}
+    (evidence / "compared-sha256.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+                                                   encoding="utf-8")
+    differences = sorted(name for name in old.keys() | new.keys() if old.get(name) != new.get(name))
+    if differences:
+        raise SystemExit("Device output differences: " + ", ".join(differences))
+    print(f"Verified {len(old)} equivalent device outputs for {args.device}")
+
+
+if __name__ == "__main__":
+    main()
