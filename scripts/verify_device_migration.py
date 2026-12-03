@@ -39,6 +39,33 @@ def verify_uf2(path):
             raise ValueError(f"invalid UF2 block sequence or payload at block {index}")
 
 
+def normalized_stl(data):
+    # OpenSCAD can emit the same oriented triangles in a different order.
+    # Preserve all coordinates, normals, winding and duplicate facets.
+    lines = data.decode("ascii").splitlines()
+    if not lines[0].startswith("solid ") or not lines[-1].startswith("endsolid "):
+        raise ValueError("expected an ASCII STL solid")
+    facets = lines[1:-1]
+    if not facets or len(facets) % 7:
+        raise ValueError("incomplete STL facets")
+
+    def vector(line, prefix):
+        tokens = line.strip().split()
+        if tokens[:-3] != prefix.split():
+            raise ValueError(f"invalid STL vector: {line}")
+        return tuple(float(value) or 0.0 for value in tokens[-3:])
+
+    triangles = []
+    for index in range(0, len(facets), 7):
+        normal, loop, a, b, c, endloop, endfacet = facets[index:index + 7]
+        if (loop.strip(), endloop.strip(), endfacet.strip()) != ("outer loop", "endloop", "endfacet"):
+            raise ValueError("invalid STL facet structure")
+        points = [vector(line, "vertex") for line in (a, b, c)]
+        ordered = min(tuple(points[i:] + points[:i]) for i in range(3))
+        triangles.append((vector(normal, "facet normal"), ordered))
+    return json.dumps(sorted(triangles), allow_nan=False, separators=(",", ":")).encode()
+
+
 def normalized_cad(path):
     # Retain reference identity, replacing nondeterministic KiCad object IDs
     # in first-use order. All non-ID content must match.
@@ -108,7 +135,8 @@ def build(source, workdir, evidence, device, shell_outputs, phase, original=Fals
             exported = evidence / relative
             exported.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(output, exported)
-            comparable[relative] = output.read_bytes()
+            data = output.read_bytes()
+            comparable[relative] = normalized_stl(data) if output.suffix == ".stl" else data
         return comparable
 
     if original:
@@ -122,9 +150,12 @@ def build(source, workdir, evidence, device, shell_outputs, phase, original=Fals
         code = original_script.read_text(encoding="utf-8")
         if code.count(before) != 1:
             raise ValueError("unexpected baseline pin parser")
-        original_script.write_text(code.replace(before, after), encoding="utf-8")
-        log.write_text("Applied pin-header whitespace compatibility to the scratch baseline.\n",
-                       encoding="utf-8")
+        if code.count("Connector_HDMI") != 4:
+            raise ValueError("unexpected baseline HDMI footprint references")
+        code = code.replace(before, after).replace("Connector_HDMI", "Connector_Video")
+        original_script.write_text(code, encoding="utf-8")
+        log.write_text("Applied pin-header whitespace and the KiCad 8 HDMI library rename "
+                       "to the scratch baseline.\n", encoding="utf-8")
 
     schematic = f"kicad/ism-{device}.kicad_sch"
     pcb = f"kicad/ism-{device}.kicad_pcb"

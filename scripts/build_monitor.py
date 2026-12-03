@@ -79,7 +79,7 @@ def write_lib_tables() -> None:
   (lib (name "Package_SO")(type "KiCad")(uri "${KICAD8_FOOTPRINT_DIR}/Package_SO.pretty")(options "")(descr ""))
   (lib (name "Package_TO_SOT_SMD")(type "KiCad")(uri "${KICAD8_FOOTPRINT_DIR}/Package_TO_SOT_SMD.pretty")(options "")(descr ""))
   (lib (name "Connector_USB")(type "KiCad")(uri "${KICAD8_FOOTPRINT_DIR}/Connector_USB.pretty")(options "")(descr ""))
-  (lib (name "Connector_HDMI")(type "KiCad")(uri "${KICAD8_FOOTPRINT_DIR}/Connector_HDMI.pretty")(options "")(descr ""))
+  (lib (name "Connector_Video")(type "KiCad")(uri "${KICAD8_FOOTPRINT_DIR}/Connector_Video.pretty")(options "")(descr ""))
   (lib (name "Connector_PinHeader_2.54mm")(type "KiCad")(uri "${KICAD8_FOOTPRINT_DIR}/Connector_PinHeader_2.54mm.pretty")(options "")(descr ""))
   (lib (name "Resistor_SMD")(type "KiCad")(uri "${KICAD8_FOOTPRINT_DIR}/Resistor_SMD.pretty")(options "")(descr ""))
   (lib (name "Capacitor_SMD")(type "KiCad")(uri "${KICAD8_FOOTPRINT_DIR}/Capacitor_SMD.pretty")(options "")(descr ""))
@@ -247,7 +247,7 @@ def build_sch() -> Schematic:
     # HDMI Type-A — DDC/HPD/5V to board; TMDS NC (scaler off-board / same shell)
     hdmi = add(
         "HDMI_A", "J2", "HDMI_IN", (50.8, 266.7),
-        "Connector_HDMI:HDMI_A_Amphenol_10029449-x01xLF_Horizontal",
+        "Connector_Video:HDMI_A_Amphenol_10029449-x01xLF_Horizontal",
         {"LCSC": "C132555", "Note": "DDC/HPD on board; TMDS to off-board scaler"},
     )
     for num, net in {
@@ -399,7 +399,7 @@ def build_pcb() -> PcbBuilder:
                     pad_nets={"1": "USB_DP", "6": "USB_DP", "3": "USB_DM", "4": "USB_DM", "2": "GND", "5": "+5V"})
 
     j2 = b.add_footprint(
-        "Connector_HDMI.pretty", "HDMI_A_Amphenol_10029449-x01xLF_Horizontal", "J2",
+        "Connector_Video.pretty", "HDMI_A_Amphenol_10029449-x01xLF_Horizontal", "J2",
         18.0, 30.0, value="HDMI_IN",
         pad_nets={
             "15": "I2C_SCL", "16": "I2C_SDA", "17": "GND", "18": "+5V", "19": "HPD",
