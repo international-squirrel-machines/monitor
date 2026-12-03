@@ -75,7 +75,7 @@ def fab_files(path):
         return result
 
 
-def build(source, workdir, evidence, device, shell_outputs):
+def build(source, workdir, evidence, device, shell_outputs, phase, original=False):
     evidence.mkdir()
     log = evidence / "build.log"
     target = f"ism_{device}"
@@ -84,10 +84,46 @@ def build(source, workdir, evidence, device, shell_outputs):
     generator = f"scripts/build_{device.replace('-', '_')}.py"
     shutil.copy2(source / generator, workdir / generator)
     dev = workdir / device
+    if phase == "firmware-shell":
+        for relative in shell_outputs:
+            (dev / relative).unlink()
+        run(["bash", str(dev / "shell/export.sh")], workdir, log)
+        run(["cmake", "-S", str(dev / "firmware"), "-B", str(workdir / "firmware-build"),
+             "-G", "Ninja", "-DPICO_BOARD=pico"], workdir, log)
+        run(["cmake", "--build", str(workdir / "firmware-build"), "--target", target], workdir, log)
+        uf2 = workdir / "firmware-build" / f"{target}.uf2"
+        verify_uf2(uf2)
+        shutil.copy2(uf2, evidence / uf2.name)
+        comparable = {uf2.name: uf2.read_bytes()}
+        for relative in shell_outputs:
+            output = dev / relative
+            if not output.is_file() or output.stat().st_size == 0:
+                raise ValueError(f"missing or empty shell export: {relative}")
+            exported = evidence / relative
+            exported.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(output, exported)
+            comparable[relative] = output.read_bytes()
+        return comparable
+
+    if original:
+        # The original generators assume the pin header and position are on
+        # a single line. KiCad 8.0.9 ships them on separate lines. Apply only
+        # this parsing compatibility fix to the temporary reference copy.
+        # This changes no coordinates, pin numbers, names or electrical types.
+        original_script = workdir / generator
+        before = r"\(pin \w+ \w+ \(at ([-\d.]+) ([-\d.]+) [-\d.]+\)"
+        after = r"\(pin\s+\w+\s+\w+\s+\(at\s+([-\d.]+)\s+([-\d.]+)\s+[-\d.]+\)"
+        code = original_script.read_text(encoding="utf-8")
+        if code.count(before) != 1:
+            raise ValueError("unexpected baseline pin parser")
+        original_script.write_text(code.replace(before, after), encoding="utf-8")
+        log.write_text("Applied pin-header whitespace compatibility to the scratch baseline.\n",
+                       encoding="utf-8")
+
     schematic = f"kicad/ism-{device}.kicad_sch"
     pcb = f"kicad/ism-{device}.kicad_pcb"
     fab = f"fab/ism-{device}-gerbers.zip"
-    inputs = [schematic, pcb, fab, "fab/BOM.csv", f"fab/ism-{device}-cpl.csv", *shell_outputs]
+    inputs = [schematic, pcb, fab, "fab/BOM.csv", f"fab/ism-{device}-cpl.csv"]
     # Require fresh output, even where the source tracks prior exports.
     for relative in (*inputs, "kicad/erc.rpt", "kicad/drc.rpt"):
         (dev / relative).unlink(missing_ok=True)
@@ -98,15 +134,7 @@ def build(source, workdir, evidence, device, shell_outputs):
          "-o", str(evidence / "erc.rpt"), str(dev / schematic)], workdir, log)
     run(["kicad-cli", "pcb", "drc", "--severity-error", "--exit-code-violations",
          "-o", str(evidence / "drc.rpt"), str(dev / pcb)], workdir, log)
-    run(["bash", str(dev / "shell/export.sh")], workdir, log)
-    run(["cmake", "-S", str(dev / "firmware"), "-B", str(workdir / "firmware-build"),
-         "-G", "Ninja", "-DPICO_BOARD=pico"], workdir, log)
-    run(["cmake", "--build", str(workdir / "firmware-build"), "--target", target], workdir, log)
-
-    uf2 = workdir / "firmware-build" / f"{target}.uf2"
-    verify_uf2(uf2)
-    shutil.copy2(uf2, evidence / uf2.name)
-    comparable = {uf2.name: uf2.read_bytes()}
+    comparable = {}
     for relative in inputs:
         output = dev / relative
         if not output.is_file() or output.stat().st_size == 0:
@@ -129,11 +157,12 @@ def main():
     parser.add_argument("baseline", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("evidence", type=Path)
+    parser.add_argument("--phase", required=True, choices=("firmware-shell", "cad"))
     args = parser.parse_args()
     baseline = args.baseline.resolve()
     candidate = args.candidate.resolve()
     evidence = args.evidence.resolve()
-    evidence.mkdir(exist_ok=False)
+    evidence.mkdir(parents=True, exist_ok=False)
     with (evidence / "tool-versions.txt").open("w", encoding="utf-8") as version_file:
         for command in (["kicad-cli", "version"], ["openscad", "--version"], ["cmake", "--version"],
                         ["arm-none-eabi-gcc", "--version"], ["python3", "--version"]):
@@ -147,9 +176,11 @@ def main():
         raise ValueError("the baseline does not identify any STL shell exports")
     with tempfile.TemporaryDirectory(prefix="ism-migration-") as scratch:
         workdir = Path(scratch) / "same-build-path"
-        old = build(baseline, workdir, evidence / "original", args.device, shell_outputs)
+        old = build(baseline, workdir, evidence / "original", args.device, shell_outputs,
+                    args.phase, original=True)
         shutil.rmtree(workdir)
-        new = build(candidate, workdir, evidence / "standalone", args.device, shell_outputs)
+        new = build(candidate, workdir, evidence / "standalone", args.device, shell_outputs,
+                    args.phase)
     manifest = {}
     for label, outputs in (("original", old), ("standalone", new)):
         manifest[label] = {name: hashlib.sha256(data).hexdigest() for name, data in outputs.items()}

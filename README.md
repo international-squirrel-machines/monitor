@@ -18,3 +18,5 @@ The device generator lives in this repository. Shared `common/kicad` and `script
 ## Migration evidence
 
 Device output parity CI rebuilds the pinned original and this checkout with the same installed tool versions. It checks both fresh ERC and DRC reports, compares CAD with internal IDs normalized, compares the Gerber and drill contents with timestamp fields normalized, and compares BOM, pick-and-place, mechanical exports, and the verified RP2040 UF2. The run publishes tool versions, artifacts, and comparable SHA-256 hashes. The original STEP files are placeholders. This comparison does not establish physical operation or manufacturing readiness.
+
+KiCad 8.0.9 puts pin coordinates on a separate line. The original generator stops at its first power pin with that input. For the CAD comparison, CI applies the same whitespace-only parser fix to the temporary original baseline checkout. The source repository is preserved.

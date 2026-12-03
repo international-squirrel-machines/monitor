@@ -38,6 +38,7 @@ jobs:
           submodules: recursive
           persist-credentials: false
       - name: Install the original device toolchains
+        id: toolchains
         run: |
           set -euo pipefail
           for attempt in 1 2 3; do
@@ -54,8 +55,11 @@ jobs:
           kicad-cli version | grep -E '^8\.'
           mkdir -p ~/.config/kicad/8.0
           cp /usr/share/kicad/template/{sym-lib-table,fp-lib-table} ~/.config/kicad/8.0/
-      - name: Compare original and standalone device exports
-        run: python3 scripts/verify_device_migration.py monitor .baseline . migration-evidence
+      - name: Compare firmware and shell exports
+        run: python3 scripts/verify_device_migration.py monitor .baseline . migration-evidence/firmware-shell --phase firmware-shell
+      - name: Compare generated CAD and fabrication outputs
+        if: ${{ !cancelled() && steps.toolchains.outcome == 'success' }}
+        run: python3 scripts/verify_device_migration.py monitor .baseline . migration-evidence/cad --phase cad
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
