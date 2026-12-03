@@ -43,6 +43,12 @@ VID/PID **0x1209 / 0x000E**.
 | UART_TX (scaler OSD) | 11 | GP9 |
 | USB | 16–17 | DM/DP |
 
+## Host EDID capture check
+
+Run `python monitor/inspect_edid.py capture.bin` from the repository root. The tool expects a complete captured EDID and rejects a bad header, incomplete extension data, or a block checksum failure. It reports the display manufacturer ID, product code, EDID version, and extension tags as JSON. It reads an existing file and does not communicate with the monitor. Extension payload decoding and physical DDC validation are separate work.
+
+[Linux EDID layout reference](https://github.com/torvalds/linux/blob/master/drivers/video/fbdev/edid.h)
+
 ## Related
 
 - [#10](https://github.com/squirelworks/international-squirrel-machines/issues/10)
