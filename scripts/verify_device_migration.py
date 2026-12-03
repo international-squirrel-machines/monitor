@@ -244,11 +244,15 @@ def main():
     evidence = args.evidence.resolve()
     evidence.mkdir(parents=True, exist_ok=False)
     with (evidence / "tool-versions.txt").open("w", encoding="utf-8") as version_file:
-        for command in (["kicad-cli", "version"], ["openscad", "--version"], ["cmake", "--version"],
-                        ["arm-none-eabi-gcc", "--version"], ["python3", "--version"]):
-            subprocess.run(command, stdout=version_file, stderr=subprocess.STDOUT, check=True)
+        commands = [["python3", "--version"]]
         if args.phase == "cad":
+            commands.append(["kicad-cli", "version"])
             version_file.write(f"Gerbonara {version('gerbonara')}\n")
+        else:
+            commands.extend((["openscad", "--version"], ["cmake", "--version"], ["arm-none-eabi-gcc", "--version"]))
+        version_file.flush()
+        for command in commands:
+            subprocess.run(command, stdout=version_file, stderr=subprocess.STDOUT, check=True)
     shell_outputs = sorted(
         f"shell/{path.name}"
         for path in (baseline / args.device / "shell").iterdir()

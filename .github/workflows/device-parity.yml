@@ -37,35 +37,34 @@ jobs:
           path: .pico-sdk
           submodules: recursive
           persist-credentials: false
-      - name: Install the original device toolchains
-        id: toolchains
+      - name: Install the firmware and shell toolchains
         run: |
           set -euo pipefail
-          apt_options=(-o Acquire::Retries=2 -o Acquire::https::Timeout=20 -o Acquire::Languages=none)
-          sudo add-apt-repository --no-update -y ppa:kicad/kicad-8.0-releases
-          for attempt in 1 2 3; do
-            if sudo apt-get "${apt_options[@]}" --error-on=any update \
-              && sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" install -y --no-install-recommends \
-                kicad=8.0.9-0~ubuntu24.04.1 kicad-symbols=8.0.9~ubuntu24.04.1 kicad-footprints=8.0.9~ubuntu24.04.1 \
-                openscad gcc-arm-none-eabi libnewlib-arm-none-eabi \
-                libstdc++-arm-none-eabi-newlib ninja-build; then
-              break
-            fi
-            if (( attempt == 3 )); then exit 1; fi
-            sleep "$((attempt * 8))"
-          done
-          kicad-cli version | grep -E '^8\.0\.9([[:space:]-]|$)'
-          mkdir -p ~/.config/kicad/8.0
-          cp /usr/share/kicad/template/{sym-lib-table,fp-lib-table} ~/.config/kicad/8.0/
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+            openscad gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib ninja-build
       - name: Compare firmware and shell exports
         run: python3 scripts/verify_device_migration.py monitor .baseline . migration-evidence/firmware-shell --phase firmware-shell
       - name: Compare generated CAD and fabrication outputs
-        if: ${{ !cancelled() && steps.toolchains.outcome == 'success' }}
+        if: ${{ !cancelled() }}
+        env:
+          KICAD_IMAGE: kicad/kicad:8.0.9@sha256:5716d82aa247abdbe512650eb4e8fce5a4031cbbef0a2c8df83208a69fef87b2
         run: |
-          python3 -m venv .parity-venv
-          .parity-venv/bin/python -m pip install --require-hashes --only-binary=:all: --no-deps \
-            -r scripts/parity-requirements.txt
-          .parity-venv/bin/python scripts/verify_device_migration.py monitor .baseline . migration-evidence/cad --phase cad
+          set -euo pipefail
+          python3 -m pip install --require-hashes --only-binary=:all: --no-deps \
+            --target "$RUNNER_TEMP/ism-parity-python" -r scripts/parity-requirements.txt
+          mkdir -p migration-evidence
+          docker run --rm --network=none --user "$(id -u):$(id -g)" \
+            -v "$PWD:/source:ro" -v "$PWD/migration-evidence:/evidence" \
+            -v "$RUNNER_TEMP/ism-parity-python:/parity-python:ro" \
+            -e PYTHONPATH=/parity-python -w /source --entrypoint /bin/bash "$KICAD_IMAGE" -eu -c '
+              export HOME="$(mktemp -d)"
+              kicad-cli version | grep -E "^8\.0\.9([[:space:]-]|$)"
+              python3 -c "import pcbnew"
+              mkdir -p "$HOME/.config/kicad/8.0"
+              cp /usr/share/kicad/template/{sym-lib-table,fp-lib-table} "$HOME/.config/kicad/8.0/"
+              python3 scripts/verify_device_migration.py monitor .baseline . /evidence/cad --phase cad
+            '
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
