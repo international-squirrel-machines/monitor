@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: squirelworks/international-squirrel-machines
-          ref: 98f5c515602d6a5f3428cb543b7c2596f46ca887
+          ref: 1e7f6c93bb9fa88a6060b67d5cb8532861da5914
           path: .baseline
           persist-credentials: false
           sparse-checkout-cone-mode: false

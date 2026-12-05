@@ -4,7 +4,7 @@ USB OSD / HDMI-DDC control board + desk-monitor shell.
 Original International Squirrel Machines design.
 
 This repository preserves device and generator history from the
-[original hardware repository](https://github.com/squirelworks/international-squirrel-machines/tree/98f5c515602d6a5f3428cb543b7c2596f46ca887/monitor).
+[original hardware repository](https://github.com/squirelworks/international-squirrel-machines/tree/1e7f6c93bb9fa88a6060b67d5cb8532861da5914/monitor).
 Device sources live at the repository root (`kicad/`, `fab/`, `firmware/`, `shell/`).
 
 Generate: `python3 scripts/build_monitor.py` — **ERC 0 / DRC 0**.
