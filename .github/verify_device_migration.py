@@ -2,6 +2,7 @@
 """Compare device outputs built from the original and standalone layouts."""
 
 import argparse
+from dataclasses import Field
 import hashlib
 from importlib.metadata import version
 from itertools import groupby
