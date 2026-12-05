@@ -27,7 +27,9 @@ from ism_hw.pcb_builder import PcbBuilder, mm
 from ism_hw.sch_builder import SchSymbol, Schematic
 from ism_hw.util import write_text
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+# Run from the device repo root (`python3 scripts/build_monitor.py`). cwd-based root
+# keeps working when CI symlinks the pinned build-tools checkout as `scripts/`.
+REPO_ROOT = Path.cwd()
 OUT = REPO_ROOT
 KICAD = OUT / "kicad"
 FAB = OUT / "fab"

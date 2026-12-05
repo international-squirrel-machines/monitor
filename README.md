@@ -20,19 +20,26 @@ Pin the flattened shared repositories and expose them at the device root:
 ```sh
 git clone https://github.com/international-squirrel-machines/ism-kicad-library \
   --branch main .deps/library
-git -C .deps/library checkout 75ca793
+git -C .deps/library checkout 03ef1296e7b5082cb1ba091fed146666599f1cbb
 ln -sfn .deps/library common
+# Relative alias under .deps for KiCad/container mounts (matches CI):
+ln -sfn library .deps/common
 
 git clone https://github.com/international-squirrel-machines/ism-hardware-build-tools \
   --branch main .deps/build-tools
-git -C .deps/build-tools checkout 3b97d05
+git -C .deps/build-tools checkout c3c0c61636a2f96c0ee50e68ff98bfe933381b8f
 ln -sfn ../.deps/build-tools/ism_hw scripts/ism_hw
+
+git clone https://github.com/international-squirrel-machines/ism-cad-verifier \
+  --branch main tools
+git -C tools checkout 69b12c03051669784ef25d67d9bab177906ffdce
 ```
 
-`common/` is the library checkout root (`common/kicad/…`). `scripts/ism_hw` comes
-from the build-tools checkout root via a relative symlink (so CI docker mounts
-can follow it). The device-adapted generator stays at `scripts/build_monitor.py`
-(same pattern as `case` / `cpu`).
+`common/` is the library checkout root (`common/kicad/…`); `.deps/common` is the
+relative alias used by the KiCad container. `scripts/ism_hw` comes from the
+build-tools checkout root via a relative symlink (so CI docker mounts can follow
+it). `tools/cad_verify.py` comes from the cad-verifier pin. The device-adapted
+generator stays at `scripts/build_monitor.py` (same pattern as `case` / `cpu`).
 
 ## Clean-checkout builds
 

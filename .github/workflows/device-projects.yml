@@ -1,0 +1,139 @@
+name: device-projects
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-projects-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  LIBRARY_REF: 03ef1296e7b5082cb1ba091fed146666599f1cbb
+  BUILD_TOOLS_REF: c3c0c61636a2f96c0ee50e68ff98bfe933381b8f
+  CAD_VERIFIER_REF: 69b12c03051669784ef25d67d9bab177906ffdce
+
+jobs:
+  discover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.set.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: international-squirrel-machines/ism-hardware-build-tools
+          ref: ${{ env.BUILD_TOOLS_REF }}
+          path: scripts
+          persist-credentials: false
+      - name: Pin build-tools and discover
+        id: set
+        run: |
+          set -euo pipefail
+          git -C scripts rev-parse HEAD | grep -qx "$BUILD_TOOLS_REF"
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            MATRIX=$(python3 scripts/discover_projects.py --all)
+          else
+            BASE="${{ github.event.pull_request.base.sha }}"
+            HEAD="${{ github.event.pull_request.head.sha }}"
+            if [[ -z "$BASE" || "$BASE" == "0000000000000000000000000000000000000000" ]]; then
+              MATRIX=$(python3 scripts/discover_projects.py --all)
+            else
+              MATRIX=$(python3 scripts/discover_projects.py --base "$BASE" --head "$HEAD")
+            fi
+          fi
+          {
+            echo "matrix<<EOF"
+            echo "$MATRIX"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "Discovered matrix: $MATRIX"
+
+  check:
+    needs: discover
+    if: needs.discover.outputs.matrix != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.discover.outputs.matrix) }}
+    steps:
+      - name: Skip placeholder
+        if: matrix.project == '__none__'
+        run: echo "No projects to check"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.project != '__none__'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.project != '__none__'
+        with:
+          repository: international-squirrel-machines/ism-kicad-library
+          ref: ${{ env.LIBRARY_REF }}
+          path: .deps/library
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.project != '__none__'
+        with:
+          repository: international-squirrel-machines/ism-hardware-build-tools
+          ref: ${{ env.BUILD_TOOLS_REF }}
+          path: scripts
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.project != '__none__'
+        with:
+          repository: international-squirrel-machines/ism-cad-verifier
+          ref: ${{ env.CAD_VERIFIER_REF }}
+          path: tools
+          persist-credentials: false
+      - name: Stage pinned shared checkouts
+        if: matrix.project != '__none__'
+        run: |
+          set -euo pipefail
+          ln -sfn .deps/library common
+          ln -sfn library .deps/common
+          test -f tools/cad_verify.py
+          test -f scripts/ci_check_project.sh
+          test -f common/kicad/ISM.kicad_sym
+          git -C .deps/library rev-parse HEAD | grep -qx "$LIBRARY_REF"
+          git -C scripts rev-parse HEAD | grep -qx "$BUILD_TOOLS_REF"
+          git -C tools rev-parse HEAD | grep -qx "$CAD_VERIFIER_REF"
+      - name: Install tools for project
+        if: matrix.project != '__none__'
+        run: |
+          set -euo pipefail
+          PROJECT="${{ matrix.project }}"
+          need_kicad=0
+          need_scad=0
+          if compgen -G "${PROJECT}/*.kicad_pro" > /dev/null; then need_kicad=1; fi
+          if compgen -G "${PROJECT}/*.scad" > /dev/null; then need_scad=1; fi
+          echo "need_kicad=${need_kicad} need_scad=${need_scad}"
+
+          if [[ "$need_kicad" == "1" ]]; then
+            bash scripts/ci_kicad_container.sh
+          fi
+
+          if [[ "$need_scad" == "1" ]] && ! command -v openscad >/dev/null 2>&1; then
+            sudo apt-get -o Acquire::Retries=3 update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openscad
+            openscad --version | head -1
+          fi
+      - name: Check project
+        if: matrix.project != '__none__'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+        run: |
+          chmod +x scripts/ci_check_project.sh
+          scripts/ci_check_project.sh "${{ matrix.project }}"
