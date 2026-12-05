@@ -26,12 +26,13 @@ ln -sfn .deps/library common
 git clone https://github.com/international-squirrel-machines/ism-hardware-build-tools \
   --branch main .deps/build-tools
 git -C .deps/build-tools checkout 3b97d05
-ln -sfn "$PWD/.deps/build-tools/ism_hw" scripts/ism_hw
+ln -sfn ../.deps/build-tools/ism_hw scripts/ism_hw
 ```
 
 `common/` is the library checkout root (`common/kicad/…`). `scripts/ism_hw` comes
-from the build-tools checkout root. The device-adapted generator stays at
-`scripts/build_monitor.py` (same pattern as `case` / `cpu`).
+from the build-tools checkout root via a relative symlink (so CI docker mounts
+can follow it). The device-adapted generator stays at `scripts/build_monitor.py`
+(same pattern as `case` / `cpu`).
 
 ## Clean-checkout builds
 

@@ -52,11 +52,14 @@ jobs:
       - name: Expose pinned library and build-tools
         run: |
           set -euo pipefail
+          # Relative symlinks so CAD docker (--mount $PWD:/source) can follow them.
           ln -sfn .deps/library common
-          ln -sfn "$GITHUB_WORKSPACE/.deps/build-tools/ism_hw" scripts/ism_hw
+          ln -sfn ../.deps/build-tools/ism_hw scripts/ism_hw
           test -d common/kicad
           test -f scripts/ism_hw/util.py
           test -f scripts/build_monitor.py
+          readlink common
+          readlink scripts/ism_hw
       - name: Install the firmware and shell toolchains
         run: |
           set -euo pipefail
