@@ -149,15 +149,26 @@ def fab_files(path):
         return result
 
 
+def stage_tree(source, workdir, device, original):
+    """Copy a buildable tree. Baseline stays nested; standalone is flat."""
+    generator = f"scripts/build_{device.replace('-', '_')}.py"
+    if original:
+        for relative in (device, "common/kicad", "scripts/ism_hw"):
+            shutil.copytree(source / relative, workdir / relative)
+        shutil.copy2(source / generator, workdir / generator)
+        return workdir / device
+    for relative in ("kicad", "fab", "firmware", "shell", "common/kicad", "scripts/ism_hw"):
+        shutil.copytree(source / relative, workdir / relative, symlinks=False)
+    shutil.copy2(source / generator, workdir / generator)
+    return workdir
+
+
 def build(source, workdir, evidence, device, shell_outputs, phase, original=False):
     evidence.mkdir()
     log = evidence / "build.log"
     target = f"ism_{device}"
-    for relative in (device, "common/kicad", "scripts/ism_hw"):
-        shutil.copytree(source / relative, workdir / relative)
     generator = f"scripts/build_{device.replace('-', '_')}.py"
-    shutil.copy2(source / generator, workdir / generator)
-    dev = workdir / device
+    dev = stage_tree(source, workdir, device, original)
     if phase == "firmware-shell":
         for relative in shell_outputs:
             (dev / relative).unlink()
