@@ -1,0 +1,8 @@
+/common
+/scripts/ism_hw
+.deps/
+.pico-sdk/
+.baseline/
+migration-evidence/
+artifacts/
+build/
