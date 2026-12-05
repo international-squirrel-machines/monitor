@@ -92,29 +92,6 @@ physical DDC validation are separate work.
 
 [Linux EDID layout reference](https://github.com/torvalds/linux/blob/master/drivers/video/fbdev/edid.h)
 
-## Migration evidence
-
-Device output parity CI rebuilds the pinned original and this checkout with the
-same installed tool versions. It requires fresh zero-error ERC and DRC reports.
-It compares schematic content with internal IDs normalized and PCB objects with
-independent UUID declarations and their serialization order normalized. It
-compares Gerber geometry, polarity and attributes with Gerbonara, and drill
-output with timestamps removed. It also verifies BOM, pick-and-place, oriented
-STL meshes, STEP files and the RP2040 UF2. The run publishes tool versions,
-artifacts, and comparable SHA-256 hashes. The original STEP files are
-placeholders. This comparison does not establish physical operation or
-manufacturing readiness.
-
-KiCad 8.0.9 wraps power-pin definitions and places the original J2 Amphenol
-footprint in `Connector_Video`. The original generator fails with those stock
-libraries. CI applies the same two compatibility changes to a temporary original
-checkout for the CAD comparison. The shell comparison canonicalizes OpenSCAD's
-ASCII STL facet order and numeric formatting while preserving every oriented
-triangle and normal. The STEP and UF2 comparisons remain byte-for-byte.
-
-CI runs the CAD comparison in the official KiCad 8.0.9 image pinned by digest.
-The firmware and mechanical builds use the Ubuntu runner's toolchain.
-
 ## Related
 
 - [#10](https://github.com/squirelworks/international-squirrel-machines/issues/10)
