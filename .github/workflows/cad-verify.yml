@@ -1,0 +1,128 @@
+name: cad-verify
+
+# Per-repo CAD verification: OpenSCAD renders + KiCad 8 ERC/DRC + fab-readiness.
+# Pins ism-cad-verifier as tools/ and ism-hardware-build-tools as scripts/.
+
+on:
+  pull_request:
+    paths:
+      - "**/*.scad"
+      - "**/*.kicad_pro"
+      - "**/*.kicad_sch"
+      - "**/*.kicad_pcb"
+      - "**/*lib-table"
+      - "**/fab/**"
+      - ".github/workflows/cad-verify.yml"
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      fail_on_warning:
+        description: "Also fail on OpenSCAD warnings (non-manifold etc.)"
+        type: boolean
+        default: false
+      require_fab:
+        description: "Also fail if any device lacks fab outputs"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cad-verify-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  LIBRARY_REF: 03ef1296e7b5082cb1ba091fed146666599f1cbb
+  BUILD_TOOLS_REF: c3c0c61636a2f96c0ee50e68ff98bfe933381b8f
+  CAD_VERIFIER_REF: 69b12c03051669784ef25d67d9bab177906ffdce
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: international-squirrel-machines/ism-kicad-library
+          ref: ${{ env.LIBRARY_REF }}
+          path: .deps/library
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: international-squirrel-machines/ism-hardware-build-tools
+          ref: ${{ env.BUILD_TOOLS_REF }}
+          path: scripts
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: international-squirrel-machines/ism-cad-verifier
+          ref: ${{ env.CAD_VERIFIER_REF }}
+          path: tools
+          persist-credentials: false
+      - name: Stage pinned shared checkouts
+        run: |
+          set -euo pipefail
+          ln -sfn .deps/library common
+          ln -sfn library .deps/common
+          test -f tools/cad_verify.py
+          test -f scripts/ci_kicad_container.sh
+          test -f common/kicad/ISM.kicad_sym
+          git -C .deps/library rev-parse HEAD | grep -qx "$LIBRARY_REF"
+          git -C scripts rev-parse HEAD | grep -qx "$BUILD_TOOLS_REF"
+          git -C tools rev-parse HEAD | grep -qx "$CAD_VERIFIER_REF"
+      - name: Install OpenSCAD
+        run: |
+          set -euxo pipefail
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends openscad xvfb python3-pip
+          pip3 install --user --break-system-packages trimesh numpy networkx scipy
+          openscad --version
+      - name: Set up pinned KiCad
+        run: bash scripts/ci_kicad_container.sh
+      - name: ERC/DRC baseline on PR base commit
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE_SHA"
+          ln -sfn "$GITHUB_WORKSPACE/.deps/library" "$RUNNER_TEMP/base/common"
+          python3 tools/cad_verify.py --repo "$RUNNER_TEMP/base" --out cad-verify-base \
+            --skip-scad --kicad-mode report 2>&1 | tee cad-verify-base.log
+      - name: Render, ERC/DRC, fab-readiness
+        env:
+          FAIL_ON_WARNING: ${{ inputs.fail_on_warning && '--fail-on-warning' || '' }}
+          REQUIRE_FAB: ${{ inputs.require_fab && '--require-fab' || '' }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -o pipefail
+          if [ "$EVENT" = "pull_request" ]; then
+            KICAD_ARGS="--kicad-mode new --baseline cad-verify-base"
+          else
+            KICAD_ARGS="--kicad-mode report"
+          fi
+          # shellcheck disable=SC2086
+          xvfb-run -a python3 tools/cad_verify.py --repo . --out cad-verify-out \
+            --timeout 600 $KICAD_ARGS $FAIL_ON_WARNING $REQUIRE_FAB 2>&1 | tee cad-verify-out.log
+          rc=${PIPESTATUS[0]}
+          cat cad-verify-out/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$rc"
+      - name: Upload reports and STLs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cad-verify-${{ github.sha }}
+          path: |
+            cad-verify-out/
+            cad-verify-out.log
+            cad-verify-base/kicad/
+            cad-verify-base/summary.json
+            cad-verify-base.log
+          if-no-files-found: warn
+          retention-days: 30
